@@ -57,3 +57,21 @@ def test_drive_root_save_path_is_not_rejected():
 def test_path_escape_is_rejected(tmp_path):
     files = _Files([os.path.join("..", "evil.exe")])
     assert "escapes" in ts._validate_metadata(_Info(), files, 1, str(tmp_path))
+
+
+def test_optional_parts_from_the_torrent_file_list():
+    files = [
+        ("Game/setup.exe", 5),
+        ("Game/fg-01.bin", 100),
+        ("Game/fg-optional-bonus-content.bin", 10),
+        ("Game/fg-optional-russian-part2.bin", 7),
+        ("Game/fg-optional-russian.bin", 3),
+        ("Game/fg-selective-voiceovers-english.bin", 40),
+        ("Game/setup-fitgirl-selective-french.bin", 30),
+    ]
+    assert ts.optional_parts(files) == [
+        {"part": "fg-optional-bonus-content", "bytes": 10},
+        {"part": "fg-optional-russian", "bytes": 10},
+        {"part": "fg-selective-voiceovers-english", "bytes": 40},
+        {"part": "setup-fitgirl-selective-french", "bytes": 30},
+    ]
