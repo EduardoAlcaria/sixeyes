@@ -32,6 +32,11 @@ public class CatalogController {
         return ResponseEntity.ok(catalogService.getDetails(url));
     }
 
+    @GetMapping("/game/parts")
+    public ResponseEntity<Object> parts(@RequestParam String url) {
+        return ResponseEntity.ok(catalogService.optionalParts(url));
+    }
+
     @PostMapping("/refresh")
     public ResponseEntity<Map<String, String>> refresh() {
         catalogService.triggerRefresh();
