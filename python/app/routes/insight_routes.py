@@ -22,6 +22,7 @@ class LaunchRequest(BaseModel):
 
 class SteamLaunchRequest(BaseModel):
     appId: str
+    name: str | None = None  # install folder name for a new install
 
 
 @router.get("/details/{torrent_id}")
@@ -51,7 +52,7 @@ def steam_library(force: bool = False):
 @router.post("/steam/install")
 def steam_install(body: SteamLaunchRequest):
     try:
-        steam.install(body.appId)
+        steam.install(body.appId, body.name)
         return {"success": True}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
