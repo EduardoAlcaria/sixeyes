@@ -7,10 +7,11 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { FolderPicker, friendlyPath } from '@/components/torrents/FolderPicker'
 import { catalogApi, settingsApi, torrentApi } from '@/services/api'
 import type { CatalogGame, Settings } from '@/types'
+import { bytes } from '@/lib/format'
 
 /** "fg-optional-russian-voiceover" -> "Russian voiceover" */
 function partLabel(part: string): string {
-  const s = part.replace(/^fg-optional-?/i, '').replace(/[-_]+/g, ' ').trim()
+  const s = part.replace(/^(fg-optional|fg-selective|setup-fitgirl-selective)-?/i, '').replace(/[-_]+/g, ' ').trim()
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : part
 }
 
@@ -31,6 +32,10 @@ export function GameDownloadDialog({ game, open, onClose }: Props) {
   // Optional parts start unchecked: skipping them is the point, and each one selected
   // costs download time and disk as well as install time.
   const [wanted, setWanted] = useState<Set<string>>(new Set())
+  // From the torrent's own file list (null until read): many repack pages never name the
+  // parts, and the torrent gives sizes too. The page's list shows meanwhile.
+  const [torrentParts, setTorrentParts] = useState<{ part: string; bytes: number }[] | null>(null)
+  const [partsState, setPartsState] = useState<'loading' | 'done' | 'failed'>('loading')
   const [adding, setAdding] = useState(false)
   // A dead cover host leaves a zero-height <img> and the title overlay floats loose.
   const [imgBroken, setImgBroken] = useState(false)
@@ -48,6 +53,33 @@ export function GameDownloadDialog({ game, open, onClose }: Props) {
     settingsApi.get().then(s => { if (!stale) setSettings(s) }).catch(() => undefined)
     return () => { stale = true }
   }, [open, game, onClose])
+
+  useEffect(() => {
+    setTorrentParts(null); setPartsState('loading')
+    if (!open || !game) return
+    let stale = false
+    let timer: ReturnType<typeof setTimeout>
+    const started = Date.now()
+    const poll = () => {
+      catalogApi.parts(game.url).then(r => {
+        if (stale) return
+        if (r.ready) {
+          const parts = r.parts ?? []
+          setPartsState(r.error ? 'failed' : 'done')
+          if (r.error) return
+          setTorrentParts(parts)
+          // Selective voice packs: the game needs one language, so English starts ticked.
+          setWanted(new Set(parts.map(p => p.part).filter(p => /selective/i.test(p) && /english/i.test(p))))
+        } else if (Date.now() - started < 90_000) {
+          timer = setTimeout(poll, 2000)
+        } else setPartsState('failed')
+      }).catch(() => { if (!stale) setPartsState('failed') })
+    }
+    poll()
+    return () => { stale = true; clearTimeout(timer) }
+  }, [open, game])
+
+  const parts = torrentParts ?? (detail?.optionalParts ?? []).map(part => ({ part, bytes: 0 }))
 
   const effectiveInstall = installPath ?? settings?.installPath ?? null
   const needsInstallFolder = autoInstall && !effectiveInstall
@@ -68,7 +100,7 @@ export function GameDownloadDialog({ game, open, onClose }: Props) {
         downloadPath: downloadPath ?? undefined,
         installPath: effectiveInstall ?? undefined,
         autoInstall,
-        skipParts: detail.optionalParts.filter(p => !wanted.has(p)),
+        skipParts: parts.map(p => p.part).filter(p => !wanted.has(p)),
       })
       // Remember folders picked here as the defaults, so the next download starts with them.
       if (settings && ((installPath && installPath !== settings.installPath) || (downloadPath && downloadPath !== settings.downloadPath))) {
@@ -194,11 +226,16 @@ export function GameDownloadDialog({ game, open, onClose }: Props) {
                 </div>
               )}
 
-              {detail.optionalParts.length > 0 && (
+              {(parts.length > 0 || partsState === 'loading') && (
                 <div className="border-t pt-2.5 space-y-2">
-                  <p className="text-[11px] font-medium text-muted-foreground">Optional components</p>
+                  <p className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                    Optional components
+                    {partsState === 'loading' && (
+                      <><Loader2 className="size-3 animate-spin" /> reading the torrent's file list...</>
+                    )}
+                  </p>
                   <div className="space-y-1">
-                    {detail.optionalParts.map(part => (
+                    {parts.map(({ part, bytes: size }) => (
                       <label
                         key={part}
                         className="flex cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 transition-colors hover:bg-muted/50"
@@ -210,6 +247,7 @@ export function GameDownloadDialog({ game, open, onClose }: Props) {
                           className="size-3.5 shrink-0 accent-primary"
                         />
                         <span className="min-w-0 flex-1 truncate text-xs">{partLabel(part)}</span>
+                        {size > 0 && <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{bytes(size)}</span>}
                       </label>
                     ))}
                   </div>
