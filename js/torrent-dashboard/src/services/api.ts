@@ -200,6 +200,10 @@ export const catalogApi = {
     request<CatalogPage>(`/catalog/search?q=${encodeURIComponent(q)}&page=${page}&size=${size}`),
   game: (url: string) =>
     request<CatalogGame>(`/catalog/game?url=${encodeURIComponent(url)}`),
+  /** Skippable parts from the torrent's own file list; poll until ready. */
+  parts: (url: string) =>
+    request<{ ready: boolean; parts?: { part: string; bytes: number }[]; error?: string }>(
+      `/catalog/game/parts?url=${encodeURIComponent(url)}`),
   refresh: () =>
     request<{ status: string }>('/catalog/refresh', { method: 'POST' }),
 }
