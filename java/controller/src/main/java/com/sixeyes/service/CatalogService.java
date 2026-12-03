@@ -19,6 +19,7 @@ public class CatalogService {
     private final CatalogGameRepository repo;
     private final FitgirlApiService fitgirl;
     private final IgdbService igdb;
+    private final PythonClientService python;
 
     /** Newest first; a blank query browses the whole catalog. */
     public Page<CatalogGameResponse> search(String q, int page, int size) {
@@ -125,6 +126,16 @@ public class CatalogService {
         return repo.findByUrl(url)
                 .map(CatalogGameResponse::from)
                 .orElseThrow(() -> new IllegalArgumentException("Game not found: " + url));
+    }
+
+    /**
+     * Skippable parts read from the game's torrent file list - many repack pages never name
+     * them. Poll: {ready:false} until the agent has the torrent's metadata.
+     */
+    public Object optionalParts(String url) {
+        String magnet = getDetails(url).magnet();
+        if (magnet == null || magnet.isBlank()) throw new IllegalArgumentException("No magnet link for this repack");
+        return python.postJson("/python/magnet/parts", Map.of("magnet", magnet));
     }
 
     public void triggerRefresh() {
