@@ -91,13 +91,25 @@ if (-not $java) { throw 'No Java 17+ on PATH - install a newer JDK.' }
 $api = Start-Process -FilePath $java -ArgumentList '-jar', $jar.FullName `
   -WorkingDirectory $controller -PassThru -NoNewWindow
 
+# Optional TLS front for a custom domain (D:\SixEyes\caddy, see the Caddyfile there).
+# Loopback only; Tailscale serve forwards the tailnet's 443 to it. CF_API_TOKEN comes
+# from .env, imported above.
+$caddyDir = if ($env:CADDY_DIR) { $env:CADDY_DIR } else { 'D:\SixEyes\caddy' }
+$caddy = $null
+if (Test-Path (Join-Path $caddyDir 'caddy.exe')) {
+  Write-Host 'Starting Caddy on 127.0.0.1:8443' -ForegroundColor Cyan
+  $caddy = Start-Process -FilePath (Join-Path $caddyDir 'caddy.exe') `
+    -ArgumentList 'run', '--config', (Join-Path $caddyDir 'Caddyfile') `
+    -WorkingDirectory $caddyDir -PassThru -NoNewWindow
+}
+
 Write-Host "`nDashboard: http://127.0.0.1:9123/   (Ctrl+C to stop both)" -ForegroundColor Green
 
 try {
   while (-not $agent.HasExited -and -not $api.HasExited) { Start-Sleep -Seconds 1 }
   Write-Warning 'One process exited - shutting the other down.'
 } finally {
-  foreach ($p in @($agent, $api)) {
+  foreach ($p in @($agent, $api, $caddy)) {
     if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
   }
 }
