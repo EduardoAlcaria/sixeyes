@@ -108,7 +108,7 @@ export function LibraryPage() {
   const installSteam = async (appId: string, name: string) => {
     try {
       await insightApi.steamInstall(appId)
-      toast.success(`Steam is opening the install for ${name}`)
+      toast.success(`Steam is restarting to download ${name}`)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not start the install')
     }
