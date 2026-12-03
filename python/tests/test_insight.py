@@ -99,4 +99,17 @@ def test_playtime_counts_only_the_signed_in_account(tmp_path, monkeypatch):
     (tmp_path / "config" / "loginusers.vdf").write_text(
         '"users" { "76561198451681217" { "MostRecent" "1" } }')
     monkeypatch.setattr(steam, "steam_root", lambda: str(tmp_path))
+    monkeypatch.delenv("STEAM_API_KEY", raising=False)
     assert steam._playtime(str(tmp_path))["730"]["minutes"] == 600
+
+
+def test_web_api_library_wins_when_keyed(monkeypatch):
+    import io
+    import json as _json
+    body = {"response": {"games": [{"appid": 730, "playtime_forever": 49260, "rtime_last_played": 5}]}}
+    monkeypatch.setenv("STEAM_API_KEY", "k")
+    monkeypatch.setattr(steam, "account_id", lambda: "76561198451681217")
+    monkeypatch.setattr(steam.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(_json.dumps(body).encode()))
+    steam._web.update(at=0.0, games=None)
+    assert steam._playtime("unused") == {"730": {"minutes": 49260, "lastPlayed": 5}}
+    steam._web.update(at=0.0, games=None)
