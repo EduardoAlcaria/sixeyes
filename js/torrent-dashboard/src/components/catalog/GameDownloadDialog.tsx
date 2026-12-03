@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Clock, Download, ExternalLink, FolderOpen, HardDrive, Loader2, PackageCheck, Tag } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Clock, Download, ExternalLink, FolderOpen, HardDrive, Loader2, PackageCheck, Tag } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
@@ -14,6 +14,8 @@ function partLabel(part: string): string {
   const s = part.replace(/^(fg-optional|fg-selective|setup-fitgirl-selective)-?/i, '').replace(/[-_]+/g, ' ').trim()
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : part
 }
+
+const STEPS = ['Game', 'Components', 'Folders', 'Review']
 
 interface Props {
   game: CatalogGame | null
@@ -37,13 +39,14 @@ export function GameDownloadDialog({ game, open, onClose }: Props) {
   const [torrentParts, setTorrentParts] = useState<{ part: string; bytes: number }[] | null>(null)
   const [partsState, setPartsState] = useState<'loading' | 'done' | 'failed'>('loading')
   const [adding, setAdding] = useState(false)
+  const [step, setStep] = useState(0)
   // A dead cover host leaves a zero-height <img> and the title overlay floats loose.
   const [imgBroken, setImgBroken] = useState(false)
 
   useEffect(() => {
     if (!open || !game) {
       setDetail(null); setPicker(null); setImgBroken(false); setWanted(new Set())
-      setDownloadPath(null); setInstallPath(null); setAutoInstall(true)
+      setDownloadPath(null); setInstallPath(null); setAutoInstall(true); setStep(0)
       return
     }
     let stale = false
@@ -119,7 +122,11 @@ export function GameDownloadDialog({ game, open, onClose }: Props) {
     }
   }
 
-  const hasHltb = detail && (detail.hltbMain || detail.hltbRushed || detail.hltbCompletionist)
+  const wantedParts = parts.filter(p => wanted.has(p.part))
+  const skippedBytes = parts.filter(p => !wanted.has(p.part)).reduce((s, p) => s + p.bytes, 0)
+  const downloadBytes = parts.reduce((s, p) => s + p.bytes, 0)
+
+  const hasHltb = detail &&(detail.hltbMain || detail.hltbRushed || detail.hltbCompletionist)
 
   return (
     <Dialog open={open} onOpenChange={v => !v && onClose()}>
@@ -157,6 +164,19 @@ export function GameDownloadDialog({ game, open, onClose }: Props) {
             </div>
 
             <div className="min-w-0 p-4 space-y-3">
+              <ol className="flex items-center gap-1.5" aria-label="Steps">
+                {STEPS.map((label, i) => (
+                  <li key={label} className="flex min-w-0 flex-1 flex-col gap-1">
+                    <span className={`h-1 rounded-full ${i <= step ? 'bg-primary' : 'bg-muted'}`} />
+                    <span className={`truncate text-[10px] ${i === step ? 'font-semibold text-foreground' : 'text-muted-foreground'}`}
+                          aria-current={i === step ? 'step' : undefined}>
+                      {i + 1}. {label}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+
+              {step === 0 && (<>
               {detail.genres && (
                 <div className="flex flex-wrap gap-1">
                   {detail.genres.split(',').map(g => g.trim()).filter(Boolean).slice(0, 6).map(g => (
@@ -226,8 +246,24 @@ export function GameDownloadDialog({ game, open, onClose }: Props) {
                 </div>
               )}
 
-              {(parts.length > 0 || partsState === 'loading') && (
-                <div className="border-t pt-2.5 space-y-2">
+              <a
+                href={detail.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+              >
+                View on FitGirl Repacks <ExternalLink className="size-3" />
+              </a>
+              </>)}
+
+              {step === 1 && parts.length === 0 && partsState !== 'loading' && (
+                <p className="rounded-lg border bg-muted/40 px-3 py-4 text-center text-xs text-muted-foreground">
+                  This repack has no optional parts - everything in it is needed.
+                </p>
+              )}
+
+              {step === 1 && (parts.length > 0 || partsState === 'loading') && (
+                <div className="space-y-2">
                   <p className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
                     Optional components
                     {partsState === 'loading' && (
@@ -257,11 +293,13 @@ export function GameDownloadDialog({ game, open, onClose }: Props) {
                 </div>
               )}
 
+              {step === 2 && (<>
               <PathRow
                 label="Download to"
                 value={friendlyPath(downloadPath ?? settings?.downloadPath ?? null)}
                 open={picker === 'download'}
                 onToggle={() => setPicker(p => (p === 'download' ? null : 'download'))}
+                bordered={false}
               >
                 <FolderPicker value={downloadPath} onChange={setDownloadPath} />
               </PathRow>
@@ -289,31 +327,54 @@ export function GameDownloadDialog({ game, open, onClose }: Props) {
                   </PathRow>
                 )}
               </div>
+              </>)}
 
-              <Button
-                onClick={download}
-                disabled={adding || !detail.magnet || needsInstallFolder}
-                className="w-full gap-2"
-              >
-                {adding ? (
-                  <><Loader2 className="size-4 animate-spin" /> Starting...</>
-                ) : !detail.magnet ? (
-                  'No magnet link for this repack'
-                ) : needsInstallFolder ? (
-                  'Choose an install folder first'
-                ) : (
-                  <><Download className="size-4" /> {autoInstall ? 'Download & install' : 'Download'}</>
+              {step === 3 && (
+                <dl className="divide-y rounded-lg border text-xs">
+                  <ReviewRow label="Components" onEdit={() => setStep(1)}>
+                    {wantedParts.length === 0
+                      ? (parts.length ? 'None - only the required files' : 'No optional parts')
+                      : wantedParts.map(p => partLabel(p.part)).join(', ')}
+                  </ReviewRow>
+                  <ReviewRow label="Download to" onEdit={() => setStep(2)}>
+                    {friendlyPath(downloadPath ?? settings?.downloadPath ?? null)}
+                  </ReviewRow>
+                  <ReviewRow label="Install" onEdit={() => setStep(2)}>
+                    {autoInstall ? `Automatically, to ${friendlyPath(effectiveInstall, 'no folder chosen')}` : 'No - download only'}
+                  </ReviewRow>
+                  {downloadBytes > 0 && (
+                    <ReviewRow label="Download size">
+                      {detail.repackSize ? `${detail.repackSize} base` : 'Base files'}
+                      {skippedBytes > 0 && ` · skipping ${bytes(skippedBytes)}`}
+                    </ReviewRow>
+                  )}
+                </dl>
+              )}
+
+              <div className="flex gap-2 border-t pt-3">
+                {step > 0 && (
+                  <Button variant="outline" onClick={() => setStep(s => s - 1)} className="gap-1">
+                    <ChevronLeft className="size-4" /> Back
+                  </Button>
                 )}
-              </Button>
-
-              <a
-                href={detail.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center justify-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
-              >
-                View on FitGirl Repacks <ExternalLink className="size-3" />
-              </a>
+                {step < STEPS.length - 1 ? (
+                  <Button
+                    onClick={() => { setPicker(null); setStep(s => s + 1) }}
+                    disabled={!detail.magnet || (step === 2 && needsInstallFolder)}
+                    className="flex-1 gap-1"
+                  >
+                    {!detail.magnet ? 'No magnet link for this repack'
+                      : step === 2 && needsInstallFolder ? 'Choose an install folder first'
+                      : <>Next <ChevronRight className="size-4" /></>}
+                  </Button>
+                ) : (
+                  <Button onClick={download} disabled={adding || !detail.magnet || needsInstallFolder} className="flex-1 gap-2">
+                    {adding
+                      ? <><Loader2 className="size-4 animate-spin" /> Starting...</>
+                      : <><Download className="size-4" /> {autoInstall ? 'Download & install' : 'Download'}</>}
+                  </Button>
+                )}
+              </div>
             </div>
           </>
         )}
@@ -344,6 +405,20 @@ function PathRow({ label, value, open, onToggle, bordered = true, children }: {
         <span className="shrink-0">{open ? 'Hide' : 'Change'}</span>
       </button>
       {open && children}
+    </div>
+  )
+}
+
+function ReviewRow({ label, onEdit, children }: { label: string; onEdit?: () => void; children: React.ReactNode }) {
+  return (
+    <div className="flex items-start gap-3 px-3 py-2.5">
+      <dt className="w-24 shrink-0 text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 flex-1 break-words">{children}</dd>
+      {onEdit && (
+        <button type="button" onClick={onEdit} className="shrink-0 text-muted-foreground hover:text-foreground">
+          Edit
+        </button>
+      )}
     </div>
   )
 }
