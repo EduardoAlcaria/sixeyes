@@ -27,6 +27,7 @@ public record AddTorrentRequest(
          * does not have to wait on peers for file indices.
          */
         @Size(max = 50)
-        List<@Pattern(regexp = "fg-optional-[a-z0-9-]+", message = "Invalid optional part") String> skipParts
+        List<@Pattern(regexp = "(fg-optional|fg-selective|setup-fitgirl-selective)-[a-z0-9-]+",
+                message = "Invalid optional part") String> skipParts
 
 ) {}
