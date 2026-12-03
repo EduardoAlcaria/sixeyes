@@ -4,8 +4,11 @@ steamapps/libraryfolders.vdf lists every library, each appmanifest_<id>.acf one 
 game, and userdata/<account>/config/localconfig.vdf the minutes played per app.
 """
 import glob
+import json
 import os
 import time
+import urllib.parse
+import urllib.request
 
 _cache: dict = {"at": 0.0, "games": []}
 _TTL = 60
@@ -125,12 +128,47 @@ def library_paths(root: str | None = None) -> list[str]:
 _STEAMID64_BASE = 76561197960265728  # SteamID64 = base + userdata account id
 
 
+_web: dict = {"at": 0.0, "games": None}
+_WEB_TTL = 600
+
+
+def _web_owned() -> dict[str, dict] | None:
+    """appid -> {minutes, lastPlayed} from the Steam Web API (IPlayerService/GetOwnedGames).
+
+    The whole library with hours from every PC, which the local files never have. Needs
+    STEAM_API_KEY; None without it or when Steam is unreachable, so callers fall back to disk.
+    """
+    key = os.environ.get("STEAM_API_KEY", "").strip()
+    sid = account_id()
+    if not key or not sid:
+        return None
+    if _web["games"] is not None and time.time() - _web["at"] < _WEB_TTL:
+        return _web["games"]
+    url = ("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?"
+           + urllib.parse.urlencode({"key": key, "steamid": sid, "include_played_free_games": 1}))
+    try:
+        with urllib.request.urlopen(url, timeout=15) as r:
+            games = json.load(r).get("response", {}).get("games")
+    except Exception:  # noqa: BLE001 - offline or bad key: the disk data still works
+        return _web["games"]
+    if games is None:  # private game details: the response comes back empty
+        return None
+    _web.update(at=time.time(), games={
+        str(g["appid"]): {"minutes": int(g.get("playtime_forever") or 0),
+                          "lastPlayed": int(g.get("rtime_last_played") or 0)} for g in games})
+    return _web["games"]
+
+
 def _playtime(root: str) -> dict[str, dict]:
     """appid -> {minutes, lastPlayed} for the signed-in account.
 
     userdata/ holds every account that ever logged in on this PC (family, friends);
     summing them mixed someone else's hours in. Falls back to all when unknown.
+    The Web API, when configured, wins: it also counts hours played on other PCs.
     """
+    web = _web_owned()
+    if web is not None:
+        return web
     result: dict[str, dict] = {}
     configs = glob.glob(os.path.join(root, "userdata", "*", "config", "localconfig.vdf"))
     sid = account_id()
@@ -204,7 +242,9 @@ def owned_not_installed() -> list[dict]:
     # userdata/<id>/config/librarycache only holds this account's library.
     sid = account_id()
     mine = os.path.join(root, "userdata", str(int(sid) - _STEAMID64_BASE), "config", "librarycache") if sid else ""
-    if os.path.isdir(mine):
+    if _web_owned() is not None:
+        pass  # the Web API list is already the full library, games only
+    elif os.path.isdir(mine):
         ids |= {f[:-5] for f in os.listdir(mine) if f.endswith(".json") and f[:-5].isdigit()}
     else:
         cache = os.path.join(root, "appcache", "librarycache")
