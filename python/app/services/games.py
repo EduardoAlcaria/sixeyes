@@ -22,7 +22,9 @@ _SIZE_TTL = 600
 _NOT_GAME = re.compile(
     r"(?i)^(unins|setup|install|vc_?redist|vcredist|dxsetup|dxwebsetup|directx|dotnet|ue4prereq|"
     r"ueprereq|crash|report|easyanticheat|eac|battleye|be_|quicksfv|redist|helper|update|"
-    r"launcherhelper|cefprocess|quicksfv|unitycrashhandler|notification_helper|python|7z)")
+    r"launcherhelper|cefprocess|quicksfv|unitycrashhandler|notification_helper|python|7z|"
+    # Steam software that runs all day and is not play time (Wallpaper Engine).
+    r"wallpaper32|wallpaper64|webwallpaper|wallpaperservice)")
 
 
 def _tree_size(path: str) -> int:
