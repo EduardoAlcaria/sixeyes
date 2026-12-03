@@ -25,6 +25,13 @@ public class DeviceService {
     private final TrustedDeviceRepository repo;
     private final EventService events;
 
+    /**
+     * Off only when the app is reachable from a private network that already vets devices
+     * (Tailscale serve, tailnet only). Never turn it off behind a public tunnel.
+     */
+    @org.springframework.beans.factory.annotation.Value("${auth.device-approval:true}")
+    private boolean approvalRequired = true;
+
     @Transactional
     public TrustedDevice resolve(String rawDeviceId, String userAgent) {
         String hash = Secrets.sha256(rawDeviceId);
@@ -33,10 +40,15 @@ public class DeviceService {
         return repo.findByDeviceHash(hash)
                 .map(existing -> {
                     existing.setLastSeenAt(now);
+                    if (!approvalRequired && existing.getStatus() == TrustedDevice.Status.PENDING) {
+                        existing.setStatus(TrustedDevice.Status.TRUSTED);
+                        existing.setApprovedAt(now);
+                    }
                     return repo.save(existing);
                 })
                 .orElseGet(() -> {
-                    boolean bootstrap = repo.countByStatus(TrustedDevice.Status.TRUSTED) == 0;
+                    boolean bootstrap = !approvalRequired
+                            || repo.countByStatus(TrustedDevice.Status.TRUSTED) == 0;
 
                     TrustedDevice device = new TrustedDevice();
                     device.setDeviceHash(hash);
