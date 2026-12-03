@@ -81,7 +81,14 @@ $agent = Start-Process -FilePath $agentPy `
   -WorkingDirectory (Join-Path $root 'python') -PassThru -NoNewWindow
 
 Write-Host "Starting controller on $(if ($Lan) { '0.0.0.0' } else { '127.0.0.1' }):9123" -ForegroundColor Cyan
-$api = Start-Process -FilePath 'java' -ArgumentList '-jar', $jar.FullName `
+# The jar needs Java 17+, and a JDK 11 install can take over PATH and JAVA_HOME. Take the
+# first java whose JDK "release" file says 17 or newer.
+$java = @(where.exe java 2>$null) | Where-Object {
+  $rel = Join-Path (Split-Path (Split-Path $_)) 'release'
+  (Test-Path $rel) -and ((Get-Content $rel -Raw) -match 'JAVA_VERSION="(\d+)') -and [int]$Matches[1] -ge 17
+} | Select-Object -First 1
+if (-not $java) { throw 'No Java 17+ on PATH - install a newer JDK.' }
+$api = Start-Process -FilePath $java -ArgumentList '-jar', $jar.FullName `
   -WorkingDirectory $controller -PassThru -NoNewWindow
 
 Write-Host "`nDashboard: http://127.0.0.1:9123/   (Ctrl+C to stop both)" -ForegroundColor Green
