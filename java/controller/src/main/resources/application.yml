@@ -66,7 +66,9 @@ install:
   enabled: ${INSTALL_ENABLED:true}
   root: ${INSTALL_ROOT:}
   poll-ms: ${INSTALL_POLL_MS:15000}
-  timeout-minutes: ${INSTALL_TIMEOUT_MINUTES:120}
+  # Last-resort cap only: the elevated runner's stall watchdog stops a hung setup after 20
+  # quiet minutes. 120 killed a healthy ME Andromeda unpack (38 GB repack) mid-way.
+  timeout-minutes: ${INSTALL_TIMEOUT_MINUTES:720}
   # Command-line template for the repack installer's "limit installer to X GB of RAM
   # usage" option; {gb} is replaced with the chosen number. Blank by default because the
   # real switch is not confirmed - InnoSetup keeps its script compressed inside setup.exe.
