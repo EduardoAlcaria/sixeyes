@@ -103,6 +103,28 @@ def test_playtime_counts_only_the_signed_in_account(tmp_path, monkeypatch):
     assert steam._playtime(str(tmp_path))["730"]["minutes"] == 600
 
 
+def test_steam_install_writes_a_manifest_and_restarts_steam(tmp_path, monkeypatch):
+    (tmp_path / "steamapps").mkdir()
+    calls = []
+    monkeypatch.setattr(steam, "steam_root", lambda: str(tmp_path))
+    monkeypatch.setattr(steam, "library", lambda force=False: [])
+    monkeypatch.setattr(steam, "_running_app", lambda: 0)
+    monkeypatch.setattr(steam.subprocess, "run", lambda args, **kw: calls.append(args))
+    monkeypatch.setattr(steam.subprocess, "Popen", lambda args, **kw: calls.append(args))
+    monkeypatch.setattr(steam.psutil, "process_iter", lambda attrs: [])
+    monkeypatch.setattr(steam.threading, "Thread", lambda target, args, daemon: type("T", (), {"start": lambda s: target(*args)})())
+    steam.install("70", 'Half-Life: "Source"')
+    acf = (tmp_path / "steamapps" / "appmanifest_70.acf").read_text()
+    assert '"StateFlags"\t\t"1026"' in acf and '"installdir"\t\t"Half-Life Source"' in acf
+    assert [c[1] for c in calls] == ["-shutdown", "-silent"]
+    monkeypatch.setattr(steam, "_running_app", lambda: 730)
+    try:
+        steam.install("400", "Portal")
+        assert False, "must refuse while a game runs"
+    except ValueError:
+        pass
+
+
 def test_web_api_library_wins_when_keyed(monkeypatch):
     import io
     import json as _json
