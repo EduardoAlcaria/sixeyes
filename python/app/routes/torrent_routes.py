@@ -30,6 +30,18 @@ def add(body: AddTorrentRequest):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+class MagnetRequest(BaseModel):
+    magnet: str
+
+
+@router.post("/magnet/parts")
+def magnet_parts(body: MagnetRequest):
+    try:
+        return torrent_service.magnet_parts_status(body.magnet)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @router.get("/get")
 def get_all():
     return torrent_service.get_all()
