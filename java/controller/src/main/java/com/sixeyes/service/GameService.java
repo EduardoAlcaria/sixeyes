@@ -347,6 +347,8 @@ public class GameService {
                         String.valueOf(s.get("coverUrl")), String.valueOf(s.get("headerUrl")), null,
                         byKey.get(key), minutes, last, null);
                 SteamInfo info = steamInfo(String.valueOf(s.get("appId")));
+                // Steam types Wallpaper Engine as a "game"; its Utilities genre is what gives it away.
+                if (info != null && info.genres() != null && info.genres().contains("Utilities")) continue;
                 games.add(info == null ? base : new Game(base.key(), base.name(), base.source(), base.installDir(),
                         base.sizeBytes(), base.coverUrl(), base.headerUrl(), info.genres(), base.hltbMain(),
                         info.summary(), info.developers(), base.torrentId(), base.playtimeMinutes(),
