@@ -45,7 +45,7 @@ public class InstallService {
     @Value("${install.enabled:true}")
     private boolean enabled;
 
-    @Value("${install.timeout-minutes:120}")
+    @Value("${install.timeout-minutes:720}")
     private long timeoutMinutes;
 
 
