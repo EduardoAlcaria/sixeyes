@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -197,6 +198,83 @@ def _saved_skip_parts(tid: int) -> list[str]:
             return json.load(f).get("skipParts") or []
     except (OSError, ValueError):
         return []
+
+
+# fg-optional-bonus.bin, fg-selective-voiceovers-english.bin, setup-fitgirl-selective-french.bin;
+# a "-partN" tail belongs to the same part.
+_PART = re.compile(r"^((?:fg-optional|fg-selective|setup-fitgirl-selective)-[a-z0-9-]+?)(?:-part\d+)?\.bin$", re.I)
+_parts_cache: dict[str, list[dict]] = {}
+
+
+def optional_parts(names_sizes) -> list[dict]:
+    """[{part, bytes}] for the skippable FitGirl files in a torrent's file list."""
+    out: dict[str, int] = {}
+    for name, size in names_sizes:
+        m = _PART.match(os.path.basename(name))
+        if m:
+            out[m.group(1).lower()] = out.get(m.group(1).lower(), 0) + size
+    return [{"part": p, "bytes": b} for p, b in out.items()]
+
+
+def magnet_parts(magnet: str, timeout: float = 45) -> list[dict]:
+    """Optional parts read from the torrent itself - the repack page often never names them.
+
+    Fetches only the metadata: upload mode means no piece is ever requested or written.
+    """
+    params = _magnet_params(magnet)
+    key = str(params.info_hashes.v1 if hasattr(params, "info_hashes") else params.info_hash)
+    if key in _parts_cache:
+        return _parts_cache[key]
+    existing = _session.find_torrent(params.info_hashes.v1) if hasattr(params, "info_hashes") else None
+    own = not (existing and existing.is_valid())
+    if own:
+        params.save_path = os.path.join(STATE_DIR, "probe")
+        params.flags = (params.flags | lt.torrent_flags.upload_mode) & ~lt.torrent_flags.paused & ~lt.torrent_flags.auto_managed
+        handle = _session.add_torrent(params)
+    else:
+        handle = existing
+    try:
+        deadline = time.time() + timeout
+        while not handle.has_metadata():
+            if time.time() > deadline:
+                raise TimeoutError("no peers sent the torrent's file list in time")
+            time.sleep(0.5)
+        files = handle.torrent_file().files()
+        parts = optional_parts((files.file_path(i), files.file_size(i)) for i in range(files.num_files()))
+    finally:
+        if own:
+            _session.remove_torrent(handle)
+    _parts_cache[key] = parts
+    return parts
+
+
+_probes: dict[str, str | None] = {}  # magnet -> None while running, else the error
+
+
+def magnet_parts_status(magnet: str) -> dict:
+    """Non-blocking magnet_parts: starts the probe and answers at once; poll until ready."""
+    if not magnet.startswith("magnet:?"):
+        raise ValueError("not a magnet link")
+    key = str(_magnet_params(magnet).info_hashes.v1)
+    if key in _parts_cache:
+        return {"ready": True, "parts": _parts_cache[key]}
+    if magnet in _probes:
+        err = _probes[magnet]
+        if err is not None:
+            _probes.pop(magnet)  # the next poll retries
+            return {"ready": True, "parts": [], "error": err}
+        return {"ready": False}
+
+    def probe():
+        try:
+            magnet_parts(magnet)
+            _probes.pop(magnet, None)
+        except Exception as e:  # noqa: BLE001 - reported to the poller
+            _probes[magnet] = str(e)
+
+    _probes[magnet] = None
+    threading.Thread(target=probe, daemon=True).start()
+    return {"ready": False}
 
 
 def _skipped_indices(files, skip_parts: list[str]) -> list[int]:
