@@ -6,9 +6,14 @@ game, and userdata/<account>/config/localconfig.vdf the minutes played per app.
 import glob
 import json
 import os
+import re
+import subprocess
+import threading
 import time
 import urllib.parse
 import urllib.request
+
+import psutil
 
 _cache: dict = {"at": 0.0, "games": []}
 _TTL = 60
@@ -270,11 +275,55 @@ def account_id() -> str | None:
     return (recent or ids or [None])[0]
 
 
-def install(app_id: str) -> None:
-    """Opens Steam's own install dialog for the app on this PC."""
+def _running_app() -> int:
+    """Steam's RunningAppID: non-zero while a Steam game is open."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
+            return int(winreg.QueryValueEx(k, "RunningAppID")[0] or 0)
+    except OSError:
+        return 0
+
+
+def install(app_id: str, name: str | None = None) -> None:
+    """Starts the download with nobody at the PC.
+
+    steam://install only opens a dialog someone must click. Instead: drop an appmanifest
+    flagged "update required" (StateFlags 1026) into the main library and restart Steam,
+    which downloads every such app on start. Refused while a game runs - the restart
+    would close it.
+    """
     if not str(app_id).isdigit():
         raise ValueError("invalid app id")
-    os.startfile(f"steam://install/{int(app_id)}")  # noqa - Windows only, like the agent
+    root = steam_root()
+    if not root:
+        raise ValueError("Steam is not installed")
+    if any(g["appId"] == str(app_id) for g in library(force=True)):
+        raise ValueError("already installed")
+    if _running_app():
+        raise ValueError("a Steam game is running - close it first, installing restarts Steam")
+    folder = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", name or "").strip(" .") or f"app{int(app_id)}"
+    acf = os.path.join(root, "steamapps", f"appmanifest_{int(app_id)}.acf")
+    with open(acf, "w", encoding="utf-8") as f:
+        f.write('"AppState"\n{\n'
+                f'\t"appid"\t\t"{int(app_id)}"\n\t"Universe"\t\t"1"\n'
+                f'\t"name"\t\t"{folder}"\n\t"StateFlags"\t\t"1026"\n'
+                f'\t"installdir"\t\t"{folder}"\n\t"AutoUpdateBehavior"\t\t"0"\n}}\n')
+    # In the background: the controller gives the agent 10 s, Steam can take longer to close.
+    threading.Thread(target=_restart_steam, args=(os.path.join(root, "steam.exe"),), daemon=True).start()
+
+
+def _restart_steam(exe: str) -> None:
+    subprocess.run([exe, "-shutdown"], timeout=30, check=False)
+    for _ in range(60):  # Steam takes a few seconds to let go
+        if not any((p.info.get("name") or "").lower() == "steam.exe" for p in psutil.process_iter(["name"])):
+            break
+        time.sleep(1)
+    # Detached and without the agent's env (AGENT_KEY, STEAM_API_KEY) - Steam outlives us.
+    env = {k: v for k, v in os.environ.items() if k not in ("AGENT_KEY", "STEAM_API_KEY")}
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    subprocess.Popen([exe, "-silent"], close_fds=True, env=env, creationflags=flags,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def launch(app_id: str) -> None:
