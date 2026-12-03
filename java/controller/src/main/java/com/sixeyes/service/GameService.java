@@ -184,7 +184,8 @@ public class GameService {
 
     public void installSteam(String appId) {
         if (!appId.matches("[0-9]{1,10}")) throw new IllegalArgumentException("invalid app id");
-        python.postJson("/python/steam/install", Map.of("appId", appId));
+        String name = STORE_NAMES.getOrDefault(appId, "");
+        python.postJson("/python/steam/install", Map.of("appId", appId, "name", name));
     }
 
     /** Cached details, or null while the first lookup is still running (the next poll gets it). */
