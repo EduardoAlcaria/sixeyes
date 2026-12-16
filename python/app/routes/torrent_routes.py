@@ -32,12 +32,13 @@ def add(body: AddTorrentRequest):
 
 class MagnetRequest(BaseModel):
     magnet: str
+    start: bool = True
 
 
 @router.post("/magnet/parts")
 def magnet_parts(body: MagnetRequest):
     try:
-        return torrent_service.magnet_parts_status(body.magnet)
+        return torrent_service.magnet_parts_status(body.magnet, body.start)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
