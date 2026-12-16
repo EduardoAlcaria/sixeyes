@@ -2,12 +2,14 @@ package com.sixeyes.controller;
 
 import com.sixeyes.dto.response.CatalogGameResponse;
 import com.sixeyes.service.CatalogService;
+import com.sixeyes.service.SpaceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -35,6 +37,16 @@ public class CatalogController {
     @GetMapping("/game/parts")
     public ResponseEntity<Object> parts(@RequestParam String url) {
         return ResponseEntity.ok(catalogService.optionalParts(url));
+    }
+
+    @GetMapping("/game/space")
+    public ResponseEntity<SpaceService.SpaceCheck> space(
+            @RequestParam String url,
+            @RequestParam(required = false) String downloadPath,
+            @RequestParam(required = false) String installPath,
+            @RequestParam(required = false) List<String> skipParts
+    ) {
+        return ResponseEntity.ok(catalogService.space(url, downloadPath, installPath, skipParts));
     }
 
     @PostMapping("/refresh")
