@@ -24,6 +24,8 @@ public class TorrentSyncService {
     private final PythonClientService pythonClient;
     private final HistoryService history;
     private final EventService events;
+    private final SpaceService space;
+    private final SettingsService settings;
 
     @Scheduled(fixedDelayString = "${sync.interval-ms:3000}")
     @Transactional
@@ -94,6 +96,15 @@ public class TorrentSyncService {
         String install = torrent.getInstallStatus();
         if (Boolean.TRUE.equals(torrent.getAutoInstall()) && torrent.isCompleted()
                 && (install == null || "NONE".equals(install))) {
+            String shortage = space.installShortage(torrent.getMagnet(),
+                    torrent.getInstallPath() != null ? torrent.getInstallPath() : settings.getInstallPath());
+            if (shortage != null) {
+                torrent.setInstallStatus("FAILED");
+                torrent.setInstallMessage(shortage + TorrentService.INSTALL_ANYWAY);
+                events.record("INSTALL_FAILED", com.sixeyes.model.AppEvent.Level.ERROR,
+                        TorrentService.name(torrent) + ": " + shortage, torrent.getId());
+                return;
+            }
             torrent.setInstallStatus("REQUESTED");
             log.info("Auto-install queued: id={} title={}", torrent.getId(), torrent.getTitle());
         }
