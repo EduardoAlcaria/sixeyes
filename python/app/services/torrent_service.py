@@ -1,3 +1,4 @@
+import ctypes
 import json
 import os
 import re
@@ -203,7 +204,7 @@ def _saved_skip_parts(tid: int) -> list[str]:
 # fg-optional-bonus.bin, fg-selective-voiceovers-english.bin, setup-fitgirl-selective-french.bin;
 # a "-partN" tail belongs to the same part.
 _PART = re.compile(r"^((?:fg-optional|fg-selective|setup-fitgirl-selective)-[a-z0-9-]+?)(?:-part\d+)?\.bin$", re.I)
-_parts_cache: dict[str, list[dict]] = {}
+_parts_cache: dict[str, dict] = {}  # info hash -> {parts, totalBytes}
 
 
 def optional_parts(names_sizes) -> list[dict]:
@@ -216,8 +217,8 @@ def optional_parts(names_sizes) -> list[dict]:
     return [{"part": p, "bytes": b} for p, b in out.items()]
 
 
-def magnet_parts(magnet: str, timeout: float = 45) -> list[dict]:
-    """Optional parts read from the torrent itself - the repack page often never names them.
+def magnet_parts(magnet: str, timeout: float = 45) -> dict:
+    """{parts, totalBytes}: optional parts and full size read from the torrent itself - the repack page often never names them.
 
     Fetches only the metadata: upload mode means no piece is ever requested or written.
     """
@@ -240,24 +241,31 @@ def magnet_parts(magnet: str, timeout: float = 45) -> list[dict]:
                 raise TimeoutError("no peers sent the torrent's file list in time")
             time.sleep(0.5)
         files = handle.torrent_file().files()
-        parts = optional_parts((files.file_path(i), files.file_size(i)) for i in range(files.num_files()))
+        found = {
+            "parts": optional_parts((files.file_path(i), files.file_size(i)) for i in range(files.num_files())),
+            "totalBytes": files.total_size(),
+        }
     finally:
         if own:
             _session.remove_torrent(handle)
-    _parts_cache[key] = parts
-    return parts
+    _parts_cache[key] = found
+    return found
 
 
 _probes: dict[str, str | None] = {}  # magnet -> None while running, else the error
 
 
-def magnet_parts_status(magnet: str) -> dict:
-    """Non-blocking magnet_parts: starts the probe and answers at once; poll until ready."""
+def magnet_parts_status(magnet: str, start: bool = True) -> dict:
+    """Non-blocking magnet_parts: starts the probe and answers at once; poll until ready.
+
+    start=False only reports what is already known."""
     if not magnet.startswith("magnet:?"):
         raise ValueError("not a magnet link")
     key = str(_magnet_params(magnet).info_hashes.v1)
     if key in _parts_cache:
-        return {"ready": True, "parts": _parts_cache[key]}
+        return {"ready": True, **_parts_cache[key]}
+    if not start:
+        return {"ready": False}
     if magnet in _probes:
         err = _probes[magnet]
         if err is not None:
@@ -672,6 +680,10 @@ def _download_thread(data: dict) -> None:
     torrent_id = data["id"]
     save_path = data.get("savePath", DEFAULT_SAVE_PATH)
     try:
+        # A metadata probe holds this same torrent in the session and removes it when done,
+        # which would take the download with it. It gives up by itself after 45 s.
+        while data.get("magnet") in _probes and _probes.get(data["magnet"]) is None:
+            time.sleep(0.5)
         handle = None
         resume_file = _resume_path(torrent_id)
         if os.path.exists(resume_file):
@@ -795,6 +807,26 @@ def _download_thread(data: dict) -> None:
         print(f"[torrent_service] Error on torrent {torrent_id}: {e}")
 
 
+def _allocated(path: str) -> int:
+    """Bytes a file really takes on disk: a sparse download reports its full size at once."""
+    try:
+        if os.name != "nt":
+            return os.stat(path).st_blocks * 512
+        if not os.path.exists(path):
+            return 0
+        get_size = ctypes.WinDLL("kernel32", use_last_error=True).GetCompressedFileSizeW
+        get_size.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_ulong)]
+        get_size.restype = ctypes.c_ulong
+        high = ctypes.c_ulong(0)
+        ctypes.set_last_error(0)
+        low = get_size(path, ctypes.byref(high))
+        if low == 0xFFFFFFFF and ctypes.get_last_error():
+            return 0
+        return (high.value << 32) + low
+    except OSError:
+        return 0
+
+
 def _validate_metadata(info, files, total_size: int, save_path: str) -> str | None:
     """None if the torrent is acceptable, else a reason the dashboard can show."""
     try:
@@ -805,8 +837,12 @@ def _validate_metadata(info, files, total_size: int, save_path: str) -> str | No
             return f"Torrent too large ({_format_bytes(total_size)})"
 
         free = shutil.disk_usage(save_path).free
-        if free < total_size:
-            return (f"Not enough disk space: needs {_format_bytes(total_size)}, "
+        # What is already downloaded needs no more room; without this a finished game
+        # bigger than the space left was rejected on the next agent start.
+        have = sum(_allocated(os.path.join(save_path, files.file_path(i)))
+                   for i in range(files.num_files())) if free < total_size else 0
+        if free < total_size - have:
+            return (f"Not enough disk space: needs {_format_bytes(total_size - have)}, "
                     f"{_format_bytes(free)} free")
 
         # _within compares whole path segments, so a drive-root save path works too.
