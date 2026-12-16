@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ChevronLeft, ChevronRight, Clock, Download, ExternalLink, FolderOpen, HardDrive, Loader2, PackageCheck, Tag } from 'lucide-react'
+import { AlertTriangle, ChevronLeft, ChevronRight, Clock, Download, ExternalLink, FolderOpen, HardDrive, Loader2, PackageCheck, Tag } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { FolderPicker, friendlyPath } from '@/components/torrents/FolderPicker'
 import { catalogApi, settingsApi, torrentApi } from '@/services/api'
-import type { CatalogGame, Settings } from '@/types'
+import type { CatalogGame, Settings, SpaceCheck } from '@/types'
 import { bytes } from '@/lib/format'
 
 /** "fg-optional-russian-voiceover" -> "Russian voiceover" */
@@ -38,6 +38,7 @@ export function GameDownloadDialog({ game, open, onClose }: Props) {
   // parts, and the torrent gives sizes too. The page's list shows meanwhile.
   const [torrentParts, setTorrentParts] = useState<{ part: string; bytes: number }[] | null>(null)
   const [partsState, setPartsState] = useState<'loading' | 'done' | 'failed'>('loading')
+  const [space, setSpace] = useState<SpaceCheck | null>(null)
   const [adding, setAdding] = useState(false)
   const [step, setStep] = useState(0)
   // A dead cover host leaves a zero-height <img> and the title overlay floats loose.
@@ -86,6 +87,24 @@ export function GameDownloadDialog({ game, open, onClose }: Props) {
 
   const effectiveInstall = installPath ?? settings?.installPath ?? null
   const needsInstallFolder = autoInstall && !effectiveInstall
+  const effectiveDownload = downloadPath ?? settings?.downloadPath ?? null
+  const skipParts = parts.map(p => p.part).filter(p => !wanted.has(p))
+  const skipKey = skipParts.join(',')
+
+  // Asked again whenever the answer can change, including when the torrent's real size arrives.
+  useEffect(() => {
+    setSpace(null)
+    if (!open || !game || !settings) return
+    let stale = false
+    catalogApi.space(game.url, {
+      downloadPath: effectiveDownload,
+      installPath: autoInstall ? effectiveInstall : null,
+      skipParts: skipKey ? skipKey.split(',') : [],
+    }).then(s => { if (!stale) setSpace(s) }).catch(() => undefined) // the server checks again on add
+    return () => { stale = true }
+  }, [open, game, settings, effectiveDownload, effectiveInstall, autoInstall, skipKey, partsState])
+
+  const blocked = space?.downloadFits === false
 
   const toggle = (part: string) =>
     setWanted(prev => {
@@ -103,7 +122,7 @@ export function GameDownloadDialog({ game, open, onClose }: Props) {
         downloadPath: downloadPath ?? undefined,
         installPath: effectiveInstall ?? undefined,
         autoInstall,
-        skipParts: parts.map(p => p.part).filter(p => !wanted.has(p)),
+        skipParts,
       })
       // Remember folders picked here as the defaults, so the next download starts with them.
       if (settings && ((installPath && installPath !== settings.installPath) || (downloadPath && downloadPath !== settings.downloadPath))) {
@@ -351,6 +370,19 @@ export function GameDownloadDialog({ game, open, onClose }: Props) {
                 </dl>
               )}
 
+              {space && blocked && (
+                <SpaceNote tone="bad" title="Not enough space to download">
+                  Needs {bytes(space.downloadNeeds)} in {friendlyPath(effectiveDownload)}, {bytes(space.downloadFree)} free.
+                  Free up {bytes((space.downloadNeeds ?? 0) - (space.downloadFree ?? 0))} or pick another folder.
+                </SpaceNote>
+              )}
+              {space && !space.installFits && (
+                <SpaceNote tone="warn" title="Will not install with the space you have">
+                  Needs about {bytes(space.installNeeds)} for {friendlyPath(effectiveInstall)}, {bytes(space.installFree)} free.
+                  {!blocked && ' You can still download it now and free up space before installing.'}
+                </SpaceNote>
+              )}
+
               <div className="flex gap-2 border-t pt-3">
                 {step > 0 && (
                   <Button variant="outline" onClick={() => setStep(s => s - 1)} className="gap-1">
@@ -368,9 +400,10 @@ export function GameDownloadDialog({ game, open, onClose }: Props) {
                       : <>Next <ChevronRight className="size-4" /></>}
                   </Button>
                 ) : (
-                  <Button onClick={download} disabled={adding || !detail.magnet || needsInstallFolder} className="flex-1 gap-2">
+                  <Button onClick={download} disabled={adding || !detail.magnet || needsInstallFolder || blocked} className="flex-1 gap-2">
                     {adding
                       ? <><Loader2 className="size-4 animate-spin" /> Starting...</>
+                      : blocked ? 'Not enough space'
                       : <><Download className="size-4" /> {autoInstall ? 'Download & install' : 'Download'}</>}
                   </Button>
                 )}
@@ -405,6 +438,18 @@ function PathRow({ label, value, open, onToggle, bordered = true, children }: {
         <span className="shrink-0">{open ? 'Hide' : 'Change'}</span>
       </button>
       {open && children}
+    </div>
+  )
+}
+
+function SpaceNote({ tone, title, children }: { tone: 'bad' | 'warn'; title: string; children: React.ReactNode }) {
+  return (
+    <div
+      role={tone === 'bad' ? 'alert' : 'status'}
+      className={`flex gap-2 rounded-lg border px-3 py-2 text-xs ${tone === 'bad' ? 'border-bad/30 bg-bad/10 text-bad' : 'border-warn/30 bg-warn/10 text-warn'}`}
+    >
+      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+      <p><span className="font-semibold">{title}.</span> {children}</p>
     </div>
   )
 }
