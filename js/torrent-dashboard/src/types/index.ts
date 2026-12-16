@@ -60,6 +60,16 @@ export interface NetworkDataPoint {
   upload: number
 }
 
+/** Bytes; null where unknown. */
+export interface SpaceCheck {
+  downloadNeeds: number | null
+  downloadFree: number | null
+  downloadFits: boolean
+  installNeeds: number | null
+  installFree: number | null
+  installFits: boolean
+}
+
 export interface DiskInfo {
   path: string
   device: string
