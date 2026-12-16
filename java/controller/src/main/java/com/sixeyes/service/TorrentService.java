@@ -35,6 +35,7 @@ public class TorrentService {
     private final HistoryService history;
     private final EventService events;
     private final RepackVerifier verifier;
+    private final SpaceService space;
 
     private static final java.util.regex.Pattern BTIH =
             java.util.regex.Pattern.compile("(?i)xt=urn:btih:([0-9a-f]{40})");
@@ -98,6 +99,10 @@ public class TorrentService {
         }
 
         List<String> skipped = skipParts == null ? List.of() : skipParts;
+        String shortage = space.downloadShortage(magnetLink, downloadPath, skipped);
+        if (shortage != null) {
+            throw new InsufficientStorageException(shortage);
+        }
 
         Torrent newTorrent = new Torrent(magnetLink);
         newTorrent.setSavePath(downloadPath);
@@ -253,6 +258,8 @@ public class TorrentService {
         log.info("Torrent removed: id={} deleteFiles={}", id, deleteFiles);
     }
 
+    static final String INSTALL_ANYWAY = ". Free up space, or press install again to try anyway";
+
     public TorrentResponse requestInstall(Long id) {
         Torrent torrent = findOrThrow(id);
         if (!isFitgirlRepack(torrent)) {
@@ -264,6 +271,16 @@ public class TorrentService {
         if ("VERIFYING".equals(torrent.getInstallStatus())
                 || "INSTALLING".equals(torrent.getInstallStatus())) {
             throw new IllegalArgumentException("Install already in progress");
+        }
+        // The unpacked size is the repack page's estimate, so it warns once and then obeys.
+        String shortage = space.installShortage(torrent.getMagnet(),
+                torrent.getInstallPath() != null ? torrent.getInstallPath() : settingsService.getInstallPath());
+        boolean warned = torrent.getInstallMessage() != null
+                && torrent.getInstallMessage().endsWith(INSTALL_ANYWAY);
+        if (shortage != null && !warned) {
+            torrent.setInstallStatus("FAILED");
+            torrent.setInstallMessage(shortage + INSTALL_ANYWAY);
+            return TorrentResponse.from(torrentRepository.save(torrent));
         }
         torrent.setInstallStatus("REQUESTED");
         torrent.setInstallMessage(null);
