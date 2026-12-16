@@ -75,3 +75,16 @@ def test_optional_parts_from_the_torrent_file_list():
         {"part": "fg-selective-voiceovers-english", "bytes": 40},
         {"part": "setup-fitgirl-selective-french", "bytes": 30},
     ]
+
+
+def test_resuming_counts_only_the_bytes_still_missing(tmp_path, monkeypatch):
+    (tmp_path / "game.bin").write_bytes(os.urandom(1024 * 1024))
+    files = _Files(["game.bin"])
+    monkeypatch.setattr(ts.shutil, "disk_usage", lambda _: type("U", (), {"free": 600 * 1024}))
+    mb = 1024 * 1024
+    assert ts._validate_metadata(_Info(), files, mb + 500 * 1024, str(tmp_path)) is None
+    assert "Not enough disk space" in ts._validate_metadata(_Info(), files, 2 * mb, str(tmp_path))
+
+
+def test_sparse_file_counts_as_empty(tmp_path):
+    assert ts._allocated(str(tmp_path / "missing.bin")) == 0
