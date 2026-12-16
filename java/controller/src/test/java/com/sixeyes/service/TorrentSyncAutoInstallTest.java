@@ -16,8 +16,9 @@ class TorrentSyncAutoInstallTest {
 
     private final TorrentRepository repo = mock(TorrentRepository.class);
     private final PythonClientService engine = mock(PythonClientService.class);
+    private final SpaceService space = mock(SpaceService.class);
     private final TorrentSyncService sync = new TorrentSyncService(repo, engine,
-            mock(HistoryService.class), mock(EventService.class));
+            mock(HistoryService.class), mock(EventService.class), space, mock(SettingsService.class));
 
     private Torrent downloading(long id, boolean autoInstall) {
         Torrent t = new Torrent("magnet:?xt=urn:btih:" + id);
@@ -40,6 +41,21 @@ class TorrentSyncAutoInstallTest {
 
         assertThat(auto.getInstallStatus()).isEqualTo("REQUESTED");
         assertThat(manual.getInstallStatus()).isEqualTo("NONE");
+    }
+
+    @Test
+    void autoInstallWithoutRoomIsHeldWithAReason() {
+        Torrent auto = downloading(5, true);
+        auto.setInstallPath("C:\\games");
+        when(repo.findByStatusIn(List.of(TorrentStatus.DOWNLOADING, TorrentStatus.SEEDING)))
+                .thenReturn(List.of(auto));
+        when(engine.fetchAllTorrentData()).thenReturn(List.of(Map.of("id", 5, "progress", 100.0, "status", "Seeding")));
+        when(space.installShortage(auto.getMagnet(), "C:\\games")).thenReturn("Not enough space");
+
+        sync.syncFromEngine();
+
+        assertThat(auto.getInstallStatus()).isEqualTo("FAILED");
+        assertThat(auto.getInstallMessage()).startsWith("Not enough space");
     }
 
     @Test
