@@ -26,9 +26,10 @@ class FitgirlOnlyInstallTest {
 
     private final TorrentRepository torrents = mock(TorrentRepository.class);
     private final CatalogGameRepository catalog = mock(CatalogGameRepository.class);
+    private final SpaceService space = mock(SpaceService.class);
     private final TorrentService service =
             new TorrentService(torrents, mock(PythonClientService.class), mock(SettingsService.class), catalog,
-                    mock(HistoryService.class), mock(EventService.class), mock(RepackVerifier.class));
+                    mock(HistoryService.class), mock(EventService.class), mock(RepackVerifier.class), space);
 
     private Torrent completed(String magnet) {
         Torrent t = new Torrent(magnet);
@@ -63,6 +64,31 @@ class FitgirlOnlyInstallTest {
         service.requestInstall(1L);
 
         assertThat(t.getInstallStatus()).isEqualTo("REQUESTED");
+    }
+
+    @Test
+    void installWithoutRoomWarnsOnceThenObeys() {
+        Torrent t = completed("magnet:?xt=urn:btih:" + HASH);
+        when(catalog.existsByInfoHash(HASH)).thenReturn(true);
+        when(torrents.save(t)).thenReturn(t);
+        when(space.installShortage(eq(t.getMagnet()), org.mockito.ArgumentMatchers.any())).thenReturn("Not enough space");
+
+        service.requestInstall(1L);
+        assertThat(t.getInstallStatus()).isEqualTo("FAILED");
+
+        service.requestInstall(1L);
+        assertThat(t.getInstallStatus()).isEqualTo("REQUESTED");
+    }
+
+    @Test
+    void downloadThatDoesNotFitIsRefusedBeforeAnythingIsSaved() {
+        String magnet = "magnet:?xt=urn:btih:" + HASH;
+        when(space.downloadShortage(eq(magnet), org.mockito.ArgumentMatchers.any(), eq(List.of())))
+                .thenReturn("Not enough space");
+
+        assertThatThrownBy(() -> service.addTorrent(magnet))
+                .isInstanceOf(com.sixeyes.exception.InsufficientStorageException.class);
+        verify(torrents, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any());
     }
 
     @Test
