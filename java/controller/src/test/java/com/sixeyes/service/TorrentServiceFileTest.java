@@ -35,6 +35,9 @@ class TorrentServiceFileTest {
     @Mock
     EventService events;
 
+    @Mock
+    SpaceService space;
+
     @InjectMocks
     TorrentService service;
 
