@@ -1,6 +1,6 @@
 import type {
   Achievements, ActivityDay, AppEvent, BrowseResult, CatalogGame, CatalogPage, CompletedTorrent, DiskInfo,
-  GameLibrary, Genre, HistoryEntry, MetricsSummary, NetRange, NetSeries, OwnedGame, PeerMap, PlayDay, Settings,
+  GameLibrary, Genre, HistoryEntry, MetricsSummary, NetRange, NetSeries, OwnedGame, PeerMap, PlayDay, Settings, SpaceCheck,
   SystemInfo, Torrent, TorrentDetails, Vitals,
 } from '../types'
 
@@ -204,6 +204,14 @@ export const catalogApi = {
   parts: (url: string) =>
     request<{ ready: boolean; parts?: { part: string; bytes: number }[]; error?: string }>(
       `/catalog/game/parts?url=${encodeURIComponent(url)}`),
+  /** Does it fit? Leave installPath out when the game will not be installed. */
+  space: (url: string, opts: { downloadPath?: string | null; installPath?: string | null; skipParts: string[] }) => {
+    const q = new URLSearchParams({ url })
+    if (opts.downloadPath) q.set('downloadPath', opts.downloadPath)
+    if (opts.installPath) q.set('installPath', opts.installPath)
+    opts.skipParts.forEach(p => q.append('skipParts', p))
+    return request<SpaceCheck>(`/catalog/game/space?${q}`)
+  },
   refresh: () =>
     request<{ status: string }>('/catalog/refresh', { method: 'POST' }),
 }
