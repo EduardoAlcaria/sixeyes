@@ -20,6 +20,7 @@ public class CatalogService {
     private final FitgirlApiService fitgirl;
     private final IgdbService igdb;
     private final PythonClientService python;
+    private final SpaceService space;
 
     /** Newest first; a blank query browses the whole catalog. */
     public Page<CatalogGameResponse> search(String q, int page, int size) {
@@ -136,6 +137,11 @@ public class CatalogService {
         String magnet = getDetails(url).magnet();
         if (magnet == null || magnet.isBlank()) throw new IllegalArgumentException("No magnet link for this repack");
         return python.postJson("/python/magnet/parts", Map.of("magnet", magnet));
+    }
+
+    /** Whether the game fits where the dialog wants to put it; installPath null when not installing. */
+    public SpaceService.SpaceCheck space(String url, String downloadPath, String installPath, List<String> skipParts) {
+        return space.check(getDetails(url).magnet(), downloadPath, installPath, skipParts);
     }
 
     public void triggerRefresh() {
